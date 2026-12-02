@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Claude AutoPilot</string>
+    <string name="accessibility_service_label">Claude AutoPilot</string>
+    <string name="accessibility_service_description">Detect Claude session limit messages and, when explicitly enabled, enter a saved prompt in the captured conversation after reset.</string>
+</resources>
