@@ -28,29 +28,22 @@ object ResetScheduler {
         val operation = pendingIntent(context)
         return try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && alarmManager.canScheduleExactAlarms()) {
-                alarmManager.setAlarmClock(
-                    AlarmManager.AlarmClockInfo(
-                        resetAtMillis,
-                        PendingIntent.getActivity(
-                            context,
-                            REQUEST_CODE + 1,
-                            Intent(context, com.sirrlevi.claudereset.MainActivity::class.java),
-                            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-                        )
-                    ),
-                    operation
+                val showIntent = PendingIntent.getActivity(
+                    context,
+                    REQUEST_CODE + 1,
+                    Intent(context, com.sirrlevi.claudereset.MainActivity::class.java),
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                 )
+                alarmManager.setAlarmClock(AlarmManager.AlarmClockInfo(resetAtMillis, showIntent), operation)
+                true
             } else {
                 alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, resetAtMillis, operation)
+                false
             }
-            true
         } catch (_: SecurityException) {
-            try {
+            runCatching {
                 alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, resetAtMillis, operation)
-                false
-            } catch (_: Exception) {
-                false
-            }
+            }.isSuccess.not()
         } catch (_: Exception) {
             false
         }
@@ -62,11 +55,14 @@ object ResetScheduler {
     }
 
     fun rescheduleSaved(context: Context) {
+        if (!AutoPilotPrefs.enabled(context)) return
         val at = AutoPilotPrefs.resetAt(context)
-        if (AutoPilotPrefs.enabled(context) && at > System.currentTimeMillis()) {
+        val stage = AutoPilotPrefs.stage(context)
+        if (at > System.currentTimeMillis() && stage == "SCHEDULED") {
             schedule(context, at, AutoPilotPrefs.resetDetail(context))
-        } else if (AutoPilotPrefs.enabled(context) && at > 0L) {
+        } else if (at > 0L && at <= System.currentTimeMillis() && stage == "SCHEDULED") {
             ResetAlarmReceiver.triggerNow(context)
         }
+        // Do not replay COMPLETED or NEEDS_REVIEW executions after reboot.
     }
 }

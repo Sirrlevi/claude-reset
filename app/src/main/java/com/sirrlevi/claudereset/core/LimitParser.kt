@@ -1,7 +1,5 @@
 package com.sirrlevi.claudereset.core
 
-import java.time.Duration
-import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.ZoneId
@@ -17,22 +15,28 @@ object LimitParser {
         Regex("(?i)([0-9]+)\\s*(h|hr|hrs|hour|hours|m|min|mins|minute|minutes)")
 
     fun parse(text: String, nowMillis: Long = System.currentTimeMillis()): ResetDetection? {
-        val lower = text.lowercase(Locale.ROOT)
-        val weekly = lower.contains("weekly limit") || lower.contains("weekly usage")
-        val sessionSignal = lower.contains("5-hour limit") ||
-            lower.contains("5 hour limit") ||
-            lower.contains("five-hour limit") ||
-            lower.contains("session limit")
-        val reached = lower.contains("limit reached") ||
-            lower.contains("you've reached") ||
-            lower.contains("you have reached") ||
-            lower.contains("reached your limit")
+        val lines = text.lines().map { it.trim() }.filter { it.isNotBlank() }
+        var sessionMessage: String? = lines.firstOrNull { isSessionLimitLine(it) }
 
-        if (!sessionSignal || !reached || weekly) return null
+        if (sessionMessage == null) {
+            for (index in lines.indices) {
+                val current = lines[index]
+                val next = lines.getOrNull(index + 1).orEmpty()
+                val combined = (current + " " + next).trim()
+                if (isSessionSignal(current) && isReached(current) &&
+                    !current.contains("weekly", true)
+                ) {
+                    sessionMessage = combined
+                    break
+                }
+            }
+        }
+
+        val message = sessionMessage ?: return null
 
         val relativeMatch = Regex(
             "(?i)(?:resets?|try again|available again)\\s+(?:in|after)\\s+([^\\n.!]+)"
-        ).find(text)
+        ).find(message)
 
         if (relativeMatch != null) {
             val chunk = relativeMatch.groupValues[1]
@@ -43,14 +47,16 @@ object LimitParser {
                 seconds += if (unit.startsWith("h")) amount * 3600L else amount * 60L
             }
             if (seconds > 0L && seconds <= 7L * 24L * 3600L) {
-                val at = nowMillis + seconds * 1000L
-                return ResetDetection(at, "Session limit countdown: " + chunk.trim())
+                return ResetDetection(
+                    nowMillis + seconds * 1000L,
+                    "Session limit countdown: " + chunk.trim()
+                )
             }
         }
 
         val absoluteMatch = Regex(
             "(?i)(?:resets?|try again|available again)[^\\n]{0,70}?\\b([0-9]{1,2})(?::([0-9]{2}))?\\s*(am|pm)?\\b"
-        ).find(text)
+        ).find(message)
 
         if (absoluteMatch != null) {
             val rawHour = absoluteMatch.groupValues[1].toIntOrNull() ?: return null
@@ -70,10 +76,31 @@ object LimitParser {
             val now = LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(nowMillis), zone)
             var candidate = LocalDateTime.of(now.toLocalDate(), LocalTime.of(hour, minute))
             if (!candidate.isAfter(now.plusSeconds(30))) candidate = candidate.plusDays(1)
-            val timestamp = candidate.atZone(zone).toInstant().toEpochMilli()
-            return ResetDetection(timestamp, "Session limit reset time: " + absoluteMatch.value.trim())
+            return ResetDetection(
+                candidate.atZone(zone).toInstant().toEpochMilli(),
+                "Session limit reset time: " + absoluteMatch.value.trim()
+            )
         }
 
         return null
     }
+
+    private fun isSessionSignal(line: String): Boolean {
+        val lower = line.lowercase(Locale.ROOT)
+        return lower.contains("5-hour limit") ||
+            lower.contains("5 hour limit") ||
+            lower.contains("five-hour limit") ||
+            lower.contains("session limit")
+    }
+
+    private fun isReached(line: String): Boolean {
+        val lower = line.lowercase(Locale.ROOT)
+        return lower.contains("limit reached") ||
+            lower.contains("you've reached") ||
+            lower.contains("you have reached") ||
+            lower.contains("reached your limit")
+    }
+
+    private fun isSessionLimitLine(line: String): Boolean =
+        isSessionSignal(line) && isReached(line) && !line.contains("weekly", true)
 }
