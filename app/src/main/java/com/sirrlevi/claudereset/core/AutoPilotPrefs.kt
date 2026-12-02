@@ -60,11 +60,11 @@ object AutoPilotPrefs {
         prefs(context).edit().putBoolean("capture_requested", true).commit()
     }
 
-    fun consumeCaptureRequest(context: Context): Boolean {
-        val p = prefs(context)
-        val requested = p.getBoolean("capture_requested", false)
-        if (requested) p.edit().putBoolean("capture_requested", false).commit()
-        return requested
+    fun captureRequested(context: Context): Boolean =
+        prefs(context).getBoolean("capture_requested", false)
+
+    fun clearCaptureRequest(context: Context) {
+        prefs(context).edit().putBoolean("capture_requested", false).commit()
     }
 
     fun saveTarget(context: Context, title: String, anchor: String) {
