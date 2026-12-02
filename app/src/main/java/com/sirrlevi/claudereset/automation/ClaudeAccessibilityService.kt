@@ -3,6 +3,8 @@ package com.sirrlevi.claudereset.automation
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import com.sirrlevi.claudereset.core.AutoPilotPrefs
@@ -11,6 +13,8 @@ import com.sirrlevi.claudereset.scheduler.ResetScheduler
 import java.util.Locale
 
 class ClaudeAccessibilityService : AccessibilityService() {
+    private val mainHandler = Handler(Looper.getMainLooper())
+
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null || event.packageName?.toString() != CLAUDE_PACKAGE) return
 
@@ -152,6 +156,11 @@ class ClaudeAccessibilityService : AccessibilityService() {
 
         AutoPilotPrefs.setStage(this, "VERIFYING")
         AutoPilotPrefs.setVerificationDeadline(this, System.currentTimeMillis() + VERIFY_TIMEOUT_MS)
+        mainHandler.postDelayed({
+            if (AutoPilotPrefs.stage(this) == "VERIFYING") {
+                pauseForReview("The send action was tapped, but Claude did not expose enough visible evidence to verify it. AutoPilot will not retry to avoid duplicates.")
+            }
+        }, VERIFY_TIMEOUT_MS)
         EventLogger.log(this, "SEND_TAPPED", "Send control activated; awaiting visible message confirmation.")
         NotificationHelper.show(
             this,

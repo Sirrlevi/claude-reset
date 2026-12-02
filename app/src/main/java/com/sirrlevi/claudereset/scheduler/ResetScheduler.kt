@@ -41,9 +41,11 @@ object ResetScheduler {
                 false
             }
         } catch (_: SecurityException) {
+            // The inexact fallback is not an exact alarm; report false even when it succeeds.
             runCatching {
                 alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, resetAtMillis, operation)
-            }.isSuccess.not()
+            }
+            false
         } catch (_: Exception) {
             false
         }
