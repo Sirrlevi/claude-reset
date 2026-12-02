@@ -16,23 +16,30 @@ object LimitParser {
 
     fun parse(text: String, nowMillis: Long = System.currentTimeMillis()): ResetDetection? {
         val lines = text.lines().map { it.trim() }.filter { it.isNotBlank() }
-        var sessionMessage: String? = lines.firstOrNull { isSessionLimitLine(it) }
+        if (lines.isEmpty()) return null
 
-        if (sessionMessage == null) {
-            for (index in lines.indices) {
-                val current = lines[index]
-                val next = lines.getOrNull(index + 1).orEmpty()
-                val combined = (current + " " + next).trim()
-                if (isSessionSignal(current) && isReached(current) &&
-                    !current.contains("weekly", true)
-                ) {
-                    sessionMessage = combined
-                    break
-                }
-            }
+        val weeklyReached = lines.any { line ->
+            val lower = line.lowercase(Locale.ROOT)
+            lower.contains("weekly") &&
+                (isReached(lower) || lower.contains("limit reached"))
         }
+        if (weeklyReached) return null
 
-        val message = sessionMessage ?: return null
+        val explicitSession = lines.firstOrNull { line ->
+            isSessionSignal(line) && isReached(line)
+        }
+        val genericLimit = lines.firstOrNull { isReached(it) }
+        val resetLine = lines.firstOrNull { isResetLine(it) }
+
+        // The Android Claude app can render the heading and reset time as separate
+        // accessibility nodes: "Limit reached" followed by "Resets at 9:10 AM".
+        // Accept this visible UI pattern only when a reset line is also present
+        // and no weekly-limit message is shown.
+        val message = when {
+            explicitSession != null -> listOf(explicitSession, resetLine.orEmpty()).joinToString(" ")
+            genericLimit != null && resetLine != null -> "$genericLimit $resetLine"
+            else -> return null
+        }
 
         val relativeMatch = Regex(
             "(?i)(?:resets?|try again|available again)\\s+(?:in|after)\\s+([^\\n.!]+)"
@@ -49,13 +56,13 @@ object LimitParser {
             if (seconds > 0L && seconds <= 7L * 24L * 3600L) {
                 return ResetDetection(
                     nowMillis + seconds * 1000L,
-                    "Session limit countdown: " + chunk.trim()
+                    "Claude usage limit countdown: " + chunk.trim()
                 )
             }
         }
 
         val absoluteMatch = Regex(
-            "(?i)(?:resets?|try again|available again)[^\\n]{0,70}?\\b([0-9]{1,2})(?::([0-9]{2}))?\\s*(am|pm)?\\b"
+            "(?i)(?:resets?|try again|available again)\\s+(?:at|on)\\s+([0-9]{1,2})(?::([0-9]{2}))?\\s*(am|pm)?\\b"
         ).find(message)
 
         if (absoluteMatch != null) {
@@ -69,8 +76,7 @@ object LimitParser {
                 "pm" -> if (rawHour == 12) 12 else rawHour + 12
                 else -> rawHour
             }
-            if (hour !in 0..23) return null
-            if (meridiem.isNotBlank() && rawHour !in 1..12) return null
+            if (hour !in 0..23 || (meridiem.isNotBlank() && rawHour !in 1..12)) return null
 
             val zone = ZoneId.systemDefault()
             val now = LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(nowMillis), zone)
@@ -78,10 +84,9 @@ object LimitParser {
             if (!candidate.isAfter(now.plusSeconds(30))) candidate = candidate.plusDays(1)
             return ResetDetection(
                 candidate.atZone(zone).toInstant().toEpochMilli(),
-                "Session limit reset time: " + absoluteMatch.value.trim()
+                "Claude usage limit reset time: " + absoluteMatch.value.trim()
             )
         }
-
         return null
     }
 
@@ -97,10 +102,18 @@ object LimitParser {
         val lower = line.lowercase(Locale.ROOT)
         return lower.contains("limit reached") ||
             lower.contains("you've reached") ||
+            lower.contains("you’ve reached") ||
             lower.contains("you have reached") ||
             lower.contains("reached your limit")
     }
 
-    private fun isSessionLimitLine(line: String): Boolean =
-        isSessionSignal(line) && isReached(line) && !line.contains("weekly", true)
+    private fun isResetLine(line: String): Boolean {
+        val lower = line.lowercase(Locale.ROOT)
+        return lower.contains("resets at") ||
+            lower.contains("resets in") ||
+            lower.contains("resets after") ||
+            lower.contains("try again in") ||
+            lower.contains("try again at") ||
+            lower.contains("available again")
+    }
 }

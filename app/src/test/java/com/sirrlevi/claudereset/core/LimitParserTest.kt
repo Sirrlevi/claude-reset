@@ -1,8 +1,8 @@
 package com.sirrlevi.claudereset.core
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Test
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -37,12 +37,30 @@ class LimitParserTest {
     }
 
     @Test
-    fun doesNotLetWeeklyPanelHideSessionMessage() {
-        val result = LimitParser.parse(
-            "5-hour limit reached - resets at 3:30 PM\nWeekly limit resets Friday at 6:00 PM",
-            instant(14, 0)
-        )
+    fun parsesClaudeAndroidSplitLimitCardLikeScreenshot() {
+        val now = instant(8, 25)
+        val screen = """
+            WhatsApp-style chat make...
+            Usage limit reached
+            Claude is AI and can make mistakes.
+            Limit reached
+            Resets at 9:10 AM
+            Upgrade
+            Reply to Claude...
+        """.trimIndent()
+        val result = LimitParser.parse(screen, now)
         assertNotNull(result)
-        assertEquals(instant(15, 30), result!!.resetAtMillis)
+        assertEquals(instant(9, 10), result!!.resetAtMillis)
+    }
+
+    @Test
+    fun doesNotConfuseWeeklyLimitCardWithSessionReset() {
+        val screen = """
+            Weekly limit reached
+            Resets at 9:10 AM
+            Limit reached
+            Resets at 10:00 AM
+        """.trimIndent()
+        assertNull(LimitParser.parse(screen, instant(8, 25)))
     }
 }

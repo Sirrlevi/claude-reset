@@ -93,6 +93,9 @@ private fun AutoPilotApp() {
     var stage by remember { mutableStateOf(AutoPilotPrefs.stage(context)) }
     var targetTitle by remember { mutableStateOf(AutoPilotPrefs.targetTitle(context)) }
     var captureRequested by remember { mutableStateOf(AutoPilotPrefs.captureRequested(context)) }
+    var captureStatus by remember { mutableStateOf(AutoPilotPrefs.captureStatus(context)) }
+    var captureDetail by remember { mutableStateOf(AutoPilotPrefs.captureDetail(context)) }
+    var serviceConnected by remember { mutableStateOf(AutoPilotPrefs.serviceConnected(context)) }
     var selectedTab by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(Unit) {
@@ -103,6 +106,9 @@ private fun AutoPilotApp() {
             stage = AutoPilotPrefs.stage(context)
             targetTitle = AutoPilotPrefs.targetTitle(context)
             captureRequested = AutoPilotPrefs.captureRequested(context)
+            captureStatus = AutoPilotPrefs.captureStatus(context)
+            captureDetail = AutoPilotPrefs.captureDetail(context)
+            serviceConnected = AutoPilotPrefs.serviceConnected(context) || isAccessibilityEnabled(context)
             delay(1000)
         }
     }
@@ -134,6 +140,9 @@ private fun AutoPilotApp() {
                     stage = stage,
                     targetTitle = targetTitle,
                     captureRequested = captureRequested,
+                    captureStatus = captureStatus,
+                    captureDetail = captureDetail,
+                    serviceConnected = serviceConnected,
                     selectedPrompt = selectedPrompt,
                     onToggle = { value ->
                         AutoPilotPrefs.setEnabled(context, value)
@@ -145,8 +154,9 @@ private fun AutoPilotApp() {
                             Toast.makeText(context, "Enable Claude AutoPilot accessibility first.", Toast.LENGTH_LONG).show()
                             context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                         } else {
+                            AutoPilotPrefs.clearTarget(context)
                             AutoPilotPrefs.requestCapture(context)
-                            Toast.makeText(context, "Open the intended Claude chat. Capture occurs when its composer is visible.", Toast.LENGTH_LONG).show()
+                            Toast.makeText(context, "Capture requested. Claude will be checked even if its composer is disabled by the usage-limit panel.", Toast.LENGTH_LONG).show()
                             openClaude(context)
                         }
                     },
@@ -198,6 +208,9 @@ private fun DashboardScreen(
     stage: String,
     targetTitle: String,
     captureRequested: Boolean,
+    captureStatus: String,
+    captureDetail: String,
+    serviceConnected: Boolean,
     selectedPrompt: PromptEntity?,
     onToggle: (Boolean) -> Unit,
     onCapture: () -> Unit,
@@ -218,7 +231,12 @@ private fun DashboardScreen(
                     Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(if (enabled) "AutoPilot is enabled" else "AutoPilot is paused")
-                            Text("Accessibility service must also be enabled.", style = MaterialTheme.typography.bodySmall)
+                            Text(
+                                if (serviceConnected) "Accessibility service connected."
+                                else "Accessibility service is not connected yet. Enable it in Settings.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (serviceConnected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                            )
                         }
                         Switch(checked = enabled, onCheckedChange = onToggle)
                     }
@@ -248,13 +266,23 @@ private fun DashboardScreen(
                     Text("Target conversation", style = MaterialTheme.typography.titleMedium)
                     Text(targetTitle.ifBlank { "Not captured yet" }, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(
-                        if (captureRequested) "Capture is waiting for a Claude conversation screen."
-                        else "Capture the intended chat before enabling automatic sending.",
+                        when (captureStatus) {
+                            "SUCCESS" -> "Conversation captured successfully."
+                            "WAITING" -> "Waiting for Claude's conversation screen…"
+                            "WAITING_FOR_CLAUDE" -> captureDetail.ifBlank { "Waiting for Claude's screen…" }
+                            "WAITING_FOR_WINDOW" -> captureDetail.ifBlank { "Waiting for an active Claude window…" }
+                            "SCREEN_NOT_READABLE", "SCREEN_NOT_RECOGNIZED" -> captureDetail.ifBlank { "Claude screen could not be read. Open the chat and capture again." }
+                            "NOT_STARTED" -> "Capture the intended chat before enabling automatic sending."
+                            else -> captureDetail.ifBlank { "Capture status: " + captureStatus.replace('_', ' ').lowercase() }
+                        },
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = if (captureStatus == "SUCCESS") MaterialTheme.colorScheme.primary
+                            else if (captureStatus == "SCREEN_NOT_READABLE" || captureStatus == "SCREEN_NOT_RECOGNIZED")
+                                MaterialTheme.colorScheme.error
+                            else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Button(onClick = onCapture, modifier = Modifier.fillMaxWidth()) {
-                        Text("Capture current Claude conversation")
+                        Text(if (captureRequested) "Capture requested — open Claude" else "Capture current Claude conversation")
                     }
                     OutlinedButton(onClick = onOpenClaude, modifier = Modifier.fillMaxWidth()) {
                         Text("Open Claude")

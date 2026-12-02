@@ -15,43 +15,103 @@ import java.util.Locale
 class ClaudeAccessibilityService : AccessibilityService() {
     private val mainHandler = Handler(Looper.getMainLooper())
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if (event == null || event.packageName?.toString() != CLAUDE_PACKAGE) return
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        AutoPilotPrefs.setServiceConnected(this, true)
+        EventLogger.log(this, "ACCESSIBILITY_CONNECTED", "Claude AutoPilot accessibility service connected.")
+        NotificationHelper.show(
+            this,
+            "Claude AutoPilot connected",
+            "Accessibility is active. Open your intended Claude conversation and capture it from AutoPilot."
+        )
+    }
 
-        val root = rootInActiveWindow ?: return
-        if (root.packageName?.toString() != CLAUDE_PACKAGE) return
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event == null) return
+
+        val eventPackage = event.packageName?.toString().orEmpty()
+        AutoPilotPrefs.setLastServicePackage(this, eventPackage)
+
+        // Do not trust event.packageName alone: the keyboard or a child window can
+        // be the event source while Claude remains the active accessibility root.
+        val root = rootInActiveWindow
+        if (root == null) {
+            if (AutoPilotPrefs.captureRequested(this)) {
+                AutoPilotPrefs.setCaptureStatus(
+                    this, "WAITING_FOR_WINDOW",
+                    "Accessibility is enabled, but Android has not exposed an active app window yet."
+                )
+            }
+            return
+        }
+
+        val rootPackage = root.packageName?.toString().orEmpty()
+        if (rootPackage != CLAUDE_PACKAGE) {
+            if (AutoPilotPrefs.captureRequested(this)) {
+                AutoPilotPrefs.setCaptureStatus(
+                    this, "WAITING_FOR_CLAUDE",
+                    "Waiting for Claude's conversation screen. Active window: " +
+                        (rootPackage.ifBlank { eventPackage.ifBlank { "unknown" } })
+                )
+            }
+            return
+        }
 
         val text = collectText(root)
-        if (text.isBlank()) return
+        if (text.isBlank()) {
+            if (AutoPilotPrefs.captureRequested(this)) {
+                AutoPilotPrefs.setCaptureStatus(
+                    this, "SCREEN_NOT_READABLE",
+                    "Claude is open, but its current accessibility window exposes no readable text. Try opening the conversation again."
+                )
+            }
+            return
+        }
 
         handleCaptureRequest(root, text)
         handleLimitDetection(text)
+
         if (AutoPilotPrefs.enabled(this) && AutoPilotPrefs.pending(this)) {
             handlePendingExecution(root, text)
         }
     }
 
-    override fun onInterrupt() = Unit
+    override fun onInterrupt() {
+        AutoPilotPrefs.setServiceConnected(this, false)
+    }
+
+    override fun onUnbind(intent: android.content.Intent?): Boolean {
+        AutoPilotPrefs.setServiceConnected(this, false)
+        return super.onUnbind(intent)
+    }
 
     private fun handleCaptureRequest(root: AccessibilityNodeInfo, text: String) {
-        if (!AutoPilotPrefs.captureRequested(this) || findComposer(root) == null) return
+        if (!AutoPilotPrefs.captureRequested(this)) return
+
+        AutoPilotPrefs.incrementCaptureAttempts(this)
+        // Capturing the conversation identity must not depend on an editable
+        // composer. Claude can disable/replace the composer while a usage limit
+        // sheet is displayed, even though the chat content remains visible.
         val identity = ConversationIdentity.capture(root, text)
         if (identity == null) {
-            NotificationHelper.show(
+            AutoPilotPrefs.setCaptureStatus(
                 this,
-                "Conversation not captured",
-                "Keep the intended Claude chat open with its message composer visible, then try capturing again."
+                "SCREEN_NOT_RECOGNIZED",
+                "Claude screen detected, but a conversation title and message snippet could not both be read. Open the actual chat (not the chat list) and tap Capture again."
             )
             return
         }
 
         AutoPilotPrefs.saveTarget(this, identity.title, identity.anchor)
-        AutoPilotPrefs.clearCaptureRequest(this)
-        EventLogger.log(this, "TARGET_CAPTURED", "Captured visible chat: " + identity.title)
+        EventLogger.log(
+            this,
+            "TARGET_CAPTURED",
+            "Captured visible chat: " + identity.title + " | anchor: " + identity.anchor.take(80)
+        )
         NotificationHelper.show(
             this,
             "Claude conversation captured",
-            "Saved visible identity for: " + identity.title + ". AutoPilot will require this identity before sending."
+            "Saved the visible conversation: " + identity.title + ". AutoPilot will verify it again before sending."
         )
     }
 
@@ -80,18 +140,15 @@ class ClaudeAccessibilityService : AccessibilityService() {
         NotificationHelper.show(
             this,
             "Claude reset scheduled",
-            detection.detail + if (exact) ". Exact alarm scheduled." else ". Exact alarm access is unavailable; Android may deliver the fallback alarm late."
+            detection.detail + if (exact) ". Exact alarm scheduled." else ". Exact-alarm access is unavailable; Android may deliver the fallback alarm late."
         )
     }
 
     private fun handlePendingExecution(root: AccessibilityNodeInfo, text: String) {
         val stage = AutoPilotPrefs.stage(this)
-        val identity = ConversationIdentity(
-            AutoPilotPrefs.targetTitle(this),
-            AutoPilotPrefs.targetAnchor(this)
-        )
+        val identity = ConversationIdentity(AutoPilotPrefs.targetTitle(this), AutoPilotPrefs.targetAnchor(this))
 
-        if (!AutoPilotPrefs.hasTarget(this)) {
+        if (!AutoPilotPrefs.hasTarget()) {
             pauseForReview("No target conversation has been captured. Capture the intended Claude chat first.")
             return
         }
@@ -143,7 +200,6 @@ class ClaudeAccessibilityService : AccessibilityService() {
             pauseForReview("The text in Claude's composer changed after insertion. No send action was taken.")
             return
         }
-
         val button = findSendButton(root)
         if (button == null) {
             pauseForReview("Prompt inserted, but Claude did not expose a clearly labelled Send button. Tap Send manually.")
@@ -174,7 +230,6 @@ class ClaudeAccessibilityService : AccessibilityService() {
         val promptVisible = snippet.length >= 24 &&
             ConversationIdentity.normalize(text).contains(ConversationIdentity.normalize(snippet))
         val composerText = findComposer(root)?.text?.toString().orEmpty().trim()
-
         if (promptVisible && composerText.isBlank()) {
             AutoPilotPrefs.setStage(this, "COMPLETED")
             AutoPilotPrefs.setPending(this, false)
@@ -186,7 +241,6 @@ class ClaudeAccessibilityService : AccessibilityService() {
             )
             return
         }
-
         if (System.currentTimeMillis() > AutoPilotPrefs.verificationDeadline(this)) {
             pauseForReview("Send was tapped, but the message could not be verified. AutoPilot will not retry to avoid sending duplicates.")
         }
@@ -201,18 +255,30 @@ class ClaudeAccessibilityService : AccessibilityService() {
 
     private fun findComposer(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
         val stack = ArrayDeque<AccessibilityNodeInfo>()
-        val candidates = mutableListOf<Pair<Int, AccessibilityNodeInfo>>()
+        val candidates = mutableListOf<Triple<Int, Int, AccessibilityNodeInfo>>()
         stack.add(root)
         while (stack.isNotEmpty()) {
             val node = stack.removeLast()
-            if (node.isEditable && node.isEnabled && node.isVisibleToUser) {
-                val bounds = Rect()
-                node.getBoundsInScreen(bounds)
-                candidates.add(bounds.bottom to node)
+            if (node.isEnabled && node.isVisibleToUser) {
+                val id = node.viewIdResourceName?.lowercase(Locale.ROOT).orEmpty()
+                val className = node.className?.toString()?.lowercase(Locale.ROOT).orEmpty()
+                val description = node.contentDescription?.toString()?.lowercase(Locale.ROOT).orEmpty()
+                val hint = node.hintText?.toString()?.lowercase(Locale.ROOT).orEmpty()
+                val isInput = node.isEditable || className.endsWith("edittext") ||
+                    id.contains("composer") || id.contains("message_input") ||
+                    description.contains("reply") || hint.contains("reply")
+                if (isInput) {
+                    val bounds = Rect()
+                    node.getBoundsInScreen(bounds)
+                    val score = (if (node.isEditable) 1000 else 0) +
+                        (if (id.contains("composer") || id.contains("message")) 500 else 0) +
+                        bounds.bottom.coerceAtLeast(0)
+                    candidates.add(Triple(score, bounds.bottom, node))
+                }
             }
             for (i in 0 until node.childCount) node.getChild(i)?.let { stack.add(it) }
         }
-        return candidates.maxByOrNull { it.first }?.second
+        return candidates.maxByOrNull { it.first }?.third
     }
 
     private fun findSendButton(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
@@ -224,7 +290,8 @@ class ClaudeAccessibilityService : AccessibilityService() {
                 val text = node.text?.toString()?.trim()?.lowercase(Locale.ROOT).orEmpty()
                 val description = node.contentDescription?.toString()?.trim()?.lowercase(Locale.ROOT).orEmpty()
                 if (text == "send" || text == "send message" ||
-                    description == "send" || description == "send message"
+                    description == "send" || description == "send message" ||
+                    description == "send prompt"
                 ) return node
             }
             for (i in 0 until node.childCount) node.getChild(i)?.let { stack.add(it) }
