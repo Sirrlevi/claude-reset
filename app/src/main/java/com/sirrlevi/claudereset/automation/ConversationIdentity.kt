@@ -26,6 +26,12 @@ data class ConversationIdentity(
         private fun isUiText(value: String): Boolean {
             val lower = value.lowercase(Locale.ROOT)
             return normalize(value) in ignoredExact ||
+                lower.startsWith("navigation") ||
+                lower.startsWith("navigate") ||
+                lower.startsWith("more options") ||
+                lower.startsWith("open menu") ||
+                lower.startsWith("menu") ||
+                lower.startsWith("back") ||
                 lower.contains("limit reached") ||
                 lower.contains("usage limit") ||
                 lower.startsWith("resets ") ||
@@ -89,12 +95,6 @@ data class ConversationIdentity(
                     val bounds = Rect()
                     node.getBoundsInScreen(bounds)
                     if (bounds.top in rootBounds.top..maxY) candidates.add(bounds.top to value)
-                }
-                val description = node.contentDescription?.toString()?.trim().orEmpty()
-                if (description.length in 4..100 && !isUiText(description)) {
-                    val bounds = Rect()
-                    node.getBoundsInScreen(bounds)
-                    if (bounds.top in rootBounds.top..maxY) candidates.add(bounds.top to description)
                 }
                 for (i in 0 until node.childCount) node.getChild(i)?.let { stack.add(it) }
             }
