@@ -148,7 +148,7 @@ class ClaudeAccessibilityService : AccessibilityService() {
         val stage = AutoPilotPrefs.stage(this)
         val identity = ConversationIdentity(AutoPilotPrefs.targetTitle(this), AutoPilotPrefs.targetAnchor(this))
 
-        if (!AutoPilotPrefs.hasTarget()) {
+        if (!AutoPilotPrefs.hasTarget(this)) {
             pauseForReview("No target conversation has been captured. Capture the intended Claude chat first.")
             return
         }
